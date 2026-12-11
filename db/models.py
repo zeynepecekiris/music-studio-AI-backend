@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timedelta
 from sqlalchemy import (
     Column, String, Boolean, DateTime, Integer, Text, JSON,
-    ForeignKey, Enum as SAEnum
+    ForeignKey, Index, Enum as SAEnum, text
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
@@ -165,7 +165,7 @@ class AdReward(Base):
 
     id = Column(String, primary_key=True, default=_uuid)
     user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    reward_type = Column(String(32), nullable=False)  # 'lyrics' | 'add_friend'
+    reward_type = Column(String(32), nullable=False)  # 'lyrics' ('add_friend' in old rows)
     transaction_id = Column(String, unique=True, nullable=True)
     verified = Column(Boolean, default=False, nullable=False)
     consumed_at = Column(DateTime, nullable=True)
@@ -295,3 +295,37 @@ class Report(Base):
     note = Column(Text, nullable=True)
     status = Column(String(16), nullable=False, default="open")
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SongGeneration(Base):
+    """
+    One row per song the server agreed to make; the credit ledger.
+    kind: 'free' (the one-time free song) | 'pro' (counts against the plan quota).
+    A row is written before ElevenLabs is called (so parallel requests can't
+    overspend) and deleted again if the song fails.
+    """
+    __tablename__ = "song_generations"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(8), nullable=False)
+    plan = Column(String(16), nullable=True)  # weekly | monthly, for 'pro'
+    duration = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        # At most one free song per account (same index as migration 0011)
+        Index("ux_song_generations_free", "user_id", unique=True,
+              postgresql_where=text("kind = 'free'"), sqlite_where=text("kind = 'free'")),
+    )
+
+
+class AnalyticsEvent(Base):
+    """Product analytics (free song, paywall, purchases). user_id + email join with RevenueCat."""
+    __tablename__ = "analytics_events"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    name = Column(String(48), nullable=False, index=True)
+    props = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

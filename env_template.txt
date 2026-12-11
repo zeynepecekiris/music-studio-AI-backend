@@ -39,3 +39,20 @@ RATE_LIMIT_PER_MINUTE=60
 RESEND_API_KEY=your_resend_api_key_here
 ADMIN_EMAIL=zeynep.ece933@gmail.com
 FROM_EMAIL=onboarding@resend.dev
+
+# RevenueCat secret API key (sk_...). Required for server-side song credits;
+# while empty, song generation is not limited on the server (old behaviour).
+REVENUECAT_SECRET_KEY=
+
+# Song credits (defaults in config/plans.py)
+# SONG_QUOTA_WEEKLY=7
+# SONG_QUOTA_MONTHLY=30
+# FREE_SONG_SECONDS=30
+
+# Apple DeviceCheck: one free song per device. Key from Apple Developer >
+# Keys (DeviceCheck enabled). Paste the .p8 contents with \n for newlines.
+DEVICECHECK_TEAM_ID=
+DEVICECHECK_KEY_ID=
+DEVICECHECK_PRIVATE_KEY=
+# true only for development builds (Expo dev client / Xcode)
+DEVICECHECK_DEVELOPMENT=false

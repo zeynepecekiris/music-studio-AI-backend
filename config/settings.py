@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     S3_PUBLIC_BASE_URL: str = os.getenv("S3_PUBLIC_BASE_URL", "")  # e.g. https://pub-xxx.r2.dev
     S3_REGION: str = os.getenv("S3_REGION", "auto")
 
+    # RevenueCat secret key (sk_...): the server checks subscriptions with it.
+    # The app user id is the account email (the app calls Purchases.logIn(email)).
+    REVENUECAT_SECRET_KEY: str = os.getenv("REVENUECAT_SECRET_KEY", "")
+
+    # Apple DeviceCheck: one free song per device. Leave blank to check per account only.
+    DEVICECHECK_TEAM_ID: str = os.getenv("DEVICECHECK_TEAM_ID", "")
+    DEVICECHECK_KEY_ID: str = os.getenv("DEVICECHECK_KEY_ID", "")
+    DEVICECHECK_PRIVATE_KEY: str = os.getenv("DEVICECHECK_PRIVATE_KEY", "")  # .p8 file contents
+    # Development builds (Expo dev client / Xcode) use Apple's development endpoint
+    DEVICECHECK_DEVELOPMENT: bool = os.getenv("DEVICECHECK_DEVELOPMENT", "false").lower() == "true"
+
     # Rate limiting
     RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
 

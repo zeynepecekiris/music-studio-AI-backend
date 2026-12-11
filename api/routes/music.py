@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, HTTPException, BackgroundTasks, UploadFile, File, Depends
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Header
 from sqlalchemy.orm import Session
 from fastapi.responses import FileResponse, JSONResponse
 from typing import List, Optional
@@ -8,11 +8,11 @@ import os
 from models.schemas import (
     MusicGenerationRequest,
     MusicGenerationResponse,
-    AudioProcessingStatus,
     ErrorResponse
 )
 from services.elevenlabs_service import elevenlabs_service, PromptSafetyError
 from services.auth_service import get_current_user
+from services import song_credits
 from db.models import User
 from db.session import get_db
 from api.routes.songs import save_generated_song
@@ -21,48 +21,37 @@ from config.settings import settings
 router = APIRouter(prefix="/api/music", tags=["music"])
 logger = logging.getLogger(__name__)
 
-# In-memory task storage (in production, use Redis or database)
-processing_tasks = {}
-
 @router.post("/generate", response_model=MusicGenerationResponse)
 async def generate_music(
     request: MusicGenerationRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_device_token: Optional[str] = Header(None),
 ):
     """
-    Generate music with vocals based on lyrics and preferences
+    Generate music with vocals based on lyrics and preferences.
+    Credits are checked here (services.song_credits): 402 {code: PAYWALL} when none are left.
     """
+    # Validate request. Lyrics are optional for instrumental music
+    if request.lyrics and len(request.lyrics.strip()) < 10:
+        raise HTTPException(
+            status_code=400,
+            detail="Lyrics must be at least 10 characters long when provided"
+        )
+    if request.duration < 15 or request.duration > 300:
+        raise HTTPException(
+            status_code=400,
+            detail="Duration must be between 15 and 300 seconds"
+        )
+
+    reservation = await song_credits.reserve(db, current_user, request.duration, x_device_token)
+    # The free song is always FREE_SONG_SECONDS long, whatever the app asked for
+    request.duration = reservation.duration
+
     try:
-        # Validate request
-        # Lyrics are optional for instrumental music
-        if request.lyrics and len(request.lyrics.strip()) < 10:
-            raise HTTPException(
-                status_code=400,
-                detail="Lyrics must be at least 10 characters long when provided"
-            )
-        
-        if request.duration < 15 or request.duration > 300:
-            raise HTTPException(
-                status_code=400,
-                detail="Duration must be between 15 and 300 seconds"
-            )
-        
-        # Generate music using ElevenLabs
         music_response = await elevenlabs_service.generate_music(request)
-
-        # Keep the song: cloud storage + the user's song list (profile, wall, chat).
-        # A storage hiccup must not cost the user the song they just made.
-        try:
-            song = await save_generated_song(db, current_user, request, music_response)
-            music_response.stored_audio_url = song.audio_url
-        except Exception:
-            db.rollback()
-            logger.exception("Could not save generated song %s", music_response.id)
-
-        return music_response
-        
     except PromptSafetyError as safety_error:
+        song_credits.release(db, reservation)
         raise HTTPException(
             status_code=400,
             detail={
@@ -73,75 +62,35 @@ async def generate_music(
             },
         )
     except Exception as e:
+        song_credits.release(db, reservation)
         raise HTTPException(
             status_code=500,
             detail=f"Error generating music: {str(e)}"
         )
 
-@router.post("/generate-async", response_model=dict)
-async def generate_music_async(
-    request: MusicGenerationRequest,
-    background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Generate music asynchronously (for long processing)
-    """
-    import uuid
-    
-    task_id = str(uuid.uuid4())
-    
-    # Initialize task status
-    processing_tasks[task_id] = AudioProcessingStatus(
-        task_id=task_id,
-        status="pending",
-        progress=0
-    )
-    
-    # Add to background tasks
-    background_tasks.add_task(
-        _generate_music_background,
-        task_id,
-        request
-    )
-    
-    return {
-        "task_id": task_id,
-        "status": "pending",
-        "message": "Music generation started. Use /status/{task_id} to check progress."
-    }
+    await song_credits.confirm(current_user, reservation, music_response.id)
 
-async def _generate_music_background(task_id: str, request: MusicGenerationRequest):
-    """Background task for music generation"""
+    # Keep the song: cloud storage + the user's song list (profile, wall, chat).
+    # A storage hiccup must not cost the user the song they just made.
     try:
-        # Update status
-        processing_tasks[task_id].status = "processing"
-        processing_tasks[task_id].progress = 25
-        
-        # Generate music
-        music_response = await elevenlabs_service.generate_music(request)
-        
-        # Update status
-        processing_tasks[task_id].status = "completed"
-        processing_tasks[task_id].progress = 100
-        processing_tasks[task_id].result = music_response
-        
-    except Exception as e:
-        processing_tasks[task_id].status = "failed"
-        processing_tasks[task_id].error_message = str(e)
+        song = await save_generated_song(db, current_user, request, music_response)
+        music_response.stored_audio_url = song.audio_url
+    except Exception:
+        db.rollback()
+        logger.exception("Could not save generated song %s", music_response.id)
 
-@router.get("/status/{task_id}", response_model=AudioProcessingStatus)
-async def get_generation_status(task_id: str):
-    """
-    Get the status of music generation task
-    """
-    if task_id not in processing_tasks:
-        raise HTTPException(
-            status_code=404,
-            detail="Task not found"
-        )
-    
-    return processing_tasks[task_id]
+    return music_response
+
+
+@router.get("/quota")
+async def get_song_quota(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    x_device_token: Optional[str] = Header(None),
+):
+    """Songs left this billing period (Pro) or whether the free song is still available."""
+    return await song_credits.status(db, current_user, x_device_token)
+
 
 @router.get("/download/{audio_id}")
 async def download_music(audio_id: str):
