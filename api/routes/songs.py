@@ -1,11 +1,13 @@
+import logging
 import uuid
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from db.session import get_db
-from db.models import User, Song, Friendship, FriendshipStatus, WallPost
+from db.models import User, Song, SongSync, Friendship, FriendshipStatus, WallPost
 from services.auth_service import get_current_user, get_optional_user
 from services.elevenlabs_service import elevenlabs_service, PromptSafetyError
 from services.storage_service import upload_audio
@@ -15,6 +17,7 @@ from db.models import UserBlock
 from models.schemas import MusicGenerationRequest
 
 router = APIRouter(tags=["songs"])
+logger = logging.getLogger(__name__)
 
 
 def _song_dict(song: Song, include_user: bool = True) -> dict:
@@ -23,6 +26,8 @@ def _song_dict(song: Song, include_user: bool = True) -> dict:
         "title": song.title,
         "audio_url": song.audio_url,
         "cover_art_url": song.cover_art_url,
+        "canvas_url": song.canvas_url,
+        "canvas_poster_url": song.canvas_poster_url,
         "lyrics": song.lyrics,
         "genre": song.genre,
         "mood": song.mood,
@@ -93,6 +98,14 @@ async def save_generated_song(
     db.add(song)
     db.commit()
     db.refresh(song)
+    # Karaoke times and equalizer levels, ready by the time the song is in the feed
+    try:
+        from services import song_sync
+        song_sync.start(db, song, music_response.words_timestamps)
+    except Exception:
+        db.rollback()
+        logger.exception("Could not start sync for %s", music_response.id)
+    db.refresh(song)
     return song
 
 
@@ -103,22 +116,32 @@ async def generate_song(
     is_public: bool = Query(True),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    x_device_token: Optional[str] = Header(None),
 ):
-    """Generate a song via ElevenLabs, upload to storage, save to DB."""
+    """Generate a song via ElevenLabs, upload to storage, save to DB. Same credits as /api/music/generate."""
+    from services import song_credits
+    reservation = None
     try:
         if request.lyrics and len(request.lyrics.strip()) < 10:
             raise HTTPException(status_code=400, detail="Lyrics must be at least 10 characters when provided")
         if request.duration < 15 or request.duration > 300:
             raise HTTPException(status_code=400, detail="Duration must be between 15 and 300 seconds")
 
+        reservation = await song_credits.reserve(db, current_user, request.duration, x_device_token)
+        request.duration = reservation.duration
         music_response = await elevenlabs_service.generate_music(request)
         song = await save_generated_song(db, current_user, request, music_response, title, is_public)
+        # Only now: here a song that couldn't be stored is lost, so it must not cost a credit
+        made, reservation = reservation, None
+        await song_credits.confirm(current_user, made, song.id)
 
         result = _song_dict(song, include_user=False)
         result["processing_time"] = music_response.processing_time
         return result
 
     except PromptSafetyError as e:
+        if reservation:
+            song_credits.release(db, reservation)
         raise HTTPException(status_code=400, detail={
             "code": "BAD_PROMPT",
             "message": str(e),
@@ -127,6 +150,8 @@ async def generate_song(
     except HTTPException:
         raise
     except Exception as e:
+        if reservation:
+            song_credits.release(db, reservation)
         raise HTTPException(status_code=500, detail=f"Error generating song: {str(e)}")
 
 
@@ -542,3 +567,72 @@ def get_stems(
     if not song or (not song.is_public and (not current_user or song.user_id != current_user.id)):
         raise HTTPException(status_code=404, detail="Song not found")
     return _stems_dict(song)
+
+
+# ---- Karaoke times + equalizer levels ----
+
+@router.get("/songs/{song_id}/sync")
+def get_sync(
+    song_id: str,
+    current_user: Optional[User] = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    """Real word times and loudness levels. The first listener of an older song starts the analysis."""
+    from services import song_sync
+    song = db.query(Song).filter(Song.id == song_id).first()
+    if not song or (not song.is_public and (not current_user or song.user_id != current_user.id)):
+        raise HTTPException(status_code=404, detail="Song not found")
+    row = db.query(SongSync).filter(SongSync.song_id == song_id).first()
+    if song_sync.needs_work(row):
+        song_sync.start(db, song)
+        row = db.query(SongSync).filter(SongSync.song_id == song_id).first()
+    return song_sync.to_dict(row)
+
+
+# ---- AI canvas video (Pro) ----
+
+class CanvasRequest(BaseModel):
+    idea: Optional[str] = Field(None, max_length=200)  # what the video should show; empty: from the lyrics
+
+
+def _own_song(db: Session, song_id: str, user: User) -> Song:
+    song = db.query(Song).filter(Song.id == song_id, Song.user_id == user.id).first()
+    if not song:
+        raise HTTPException(status_code=404, detail="Song not found")
+    return song
+
+
+@router.get("/canvas/quota")
+async def canvas_quota(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from services import song_canvas
+    return await song_canvas.quota(db, current_user)
+
+
+@router.post("/songs/{song_id}/canvas")
+async def create_canvas(
+    song_id: str,
+    body: CanvasRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Start an AI video for your own song. Takes a few minutes: poll GET."""
+    from services import song_canvas
+    song = _own_song(db, song_id, current_user)
+    await song_canvas.create(db, current_user, song, (body.idea or "").strip() or None)
+    db.refresh(song)
+    return song_canvas.status(db, song)
+
+
+@router.get("/songs/{song_id}/canvas")
+def get_canvas(song_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from services import song_canvas
+    return song_canvas.status(db, _own_song(db, song_id, current_user))
+
+
+@router.delete("/songs/{song_id}/canvas")
+def remove_canvas(song_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Back to the style's canvas."""
+    song = _own_song(db, song_id, current_user)
+    song.canvas_url = song.canvas_poster_url = None
+    db.commit()
+    return {"canvas_url": None, "canvas_poster_url": None}

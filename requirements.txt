@@ -11,6 +11,10 @@ aiofiles>=23.2.1
 fal-client>=0.4.0
 requests>=2.31.0
 
+# Song analysis (equalizer levels) and canvas videos
+numpy>=1.26.0
+imageio-ffmpeg>=0.5.1
+
 # Database
 sqlalchemy>=2.0.0
 alembic>=1.13.0

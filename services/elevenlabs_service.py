@@ -128,7 +128,7 @@ class ElevenLabsService:
             prompt, language_name = self._build_complete_music_prompt(request)
             
             # Generate complete song using Music API
-            audio_data = await self._generate_complete_song(
+            audio_data, words = await self._generate_complete_song(
                 prompt=prompt,
                 lyrics=request.lyrics,
                 duration_ms=request.duration * 1000,
@@ -160,7 +160,8 @@ class ElevenLabsService:
                 tempo=request.tempo,
                 duration=request.duration,
                 processing_time=processing_time,
-                file_size=file_size
+                file_size=file_size,
+                words_timestamps=words,
             )
             
         except PromptSafetyError:
@@ -237,8 +238,8 @@ class ElevenLabsService:
         
         return prompt, language
     
-    async def _generate_complete_song(self, prompt: str, lyrics: str, duration_ms: int, language_name: str) -> bytes:
-        """Generate complete song using ElevenLabs Music API (compose_detailed)"""
+    async def _generate_complete_song(self, prompt: str, lyrics: str, duration_ms: int, language_name: str) -> tuple[bytes, Optional[List[Dict[str, Any]]]]:
+        """Generate complete song using ElevenLabs Music API (compose_detailed). Returns (mp3, word times)."""
         try:
             lyrics_clean = (lyrics or "").strip()
             if lyrics_clean and len(lyrics_clean) > 2000:
@@ -267,14 +268,16 @@ class ElevenLabsService:
                 self.client.music.compose_detailed(
                     prompt=full_prompt,
                     music_length_ms=duration_ms,  # Use requested duration
-                    model_id="music_v1"
+                    model_id="music_v1",
+                    with_timestamps=True,  # word times, for the karaoke line
                 ),
                 timeout=120.0  # 2 dakika timeout
             )
             
             # result.audio contains the MP3 bytes
             # result.json contains composition_plan with sections, lyrics, etc.
-            return result.audio
+            meta = result.json or {}
+            return result.audio, meta.get("words_timestamps") or meta.get("wordsTimestamps")
             
         except PromptSafetyError:
             raise

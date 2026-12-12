@@ -65,6 +65,8 @@ def _song_mini(s) -> Optional[dict]:
         "title": s.title,
         "audio_url": s.audio_url,
         "cover_art_url": s.cover_art_url,
+        "canvas_url": s.canvas_url,
+        "canvas_poster_url": s.canvas_poster_url,
         "genre": s.genre,
         "duration": s.duration,
     }

@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 RC_API = "https://api.revenuecat.com/v1/subscribers"
 PERIOD_LENGTH = {"weekly": timedelta(days=7), "monthly": timedelta(days=31)}
 CACHE_TTL = 120              # seconds; generate always asks fresh
+CACHE_TTL_NOT_PRO = 10       # short, so a purchase shows up right away
 STALE_OK = 24 * 3600         # RevenueCat down: trust an answer up to a day old
 _cache: dict = {}            # email -> (fetched_at, Optional[Subscription])
 
@@ -75,7 +76,7 @@ async def get_subscription(email: str, fresh: bool = False) -> Optional[Subscrip
     """The account's active subscription, or None if it isn't Pro."""
     key = email.lower()
     cached = _cache.get(key)
-    if cached and not fresh and time.time() - cached[0] < CACHE_TTL:
+    if cached and not fresh and time.time() - cached[0] < (CACHE_TTL if cached[1] else CACHE_TTL_NOT_PRO):
         return cached[1]
     try:
         async with httpx.AsyncClient(timeout=8) as client:

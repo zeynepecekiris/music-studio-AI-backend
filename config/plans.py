@@ -19,5 +19,11 @@ SONG_QUOTA = {
     "monthly": int(os.getenv("SONG_QUOTA_MONTHLY", "30")),
 }
 
+# AI canvas videos per billing period (each one is a paid Kling video)
+CANVAS_QUOTA = {
+    "weekly": int(os.getenv("CANVAS_QUOTA_WEEKLY", "2")),
+    "monthly": int(os.getenv("CANVAS_QUOTA_MONTHLY", "5")),
+}
+
 # One-time free song every account gets (an in-app grant, not a store trial)
 FREE_SONG_SECONDS = int(os.getenv("FREE_SONG_SECONDS", "30"))

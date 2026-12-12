@@ -75,6 +75,9 @@ class Song(Base):
     # Mixer: {"drums": url, "bass": url, ...}; status None | processing | ready | failed (migration 0007)
     stems = Column(JSON, nullable=True)
     stems_status = Column(String(16), nullable=True)
+    # The song's own AI video (Pro), shown instead of the style's canvas (migration 0012)
+    canvas_url = Column(String, nullable=True)
+    canvas_poster_url = Column(String, nullable=True)
 
     user = relationship("User", back_populates="songs", foreign_keys=[user_id])
     messages = relationship("Message", back_populates="song")
@@ -329,3 +332,26 @@ class AnalyticsEvent(Base):
     name = Column(String(48), nullable=False, index=True)
     props = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class SongSync(Base):
+    """Real word times and loudness levels of a song (services/song_sync.py)."""
+    __tablename__ = "song_sync"
+
+    song_id = Column(String, ForeignKey("songs.id", ondelete="CASCADE"), primary_key=True)
+    status = Column(String(16), nullable=False)  # processing | ready | failed
+    lines = Column(JSON, nullable=True)
+    levels = Column(JSON, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SongCanvas(Base):
+    """One row per AI canvas video; failed ones don't count against the quota (services/song_canvas.py)."""
+    __tablename__ = "song_canvases"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    song_id = Column(String, ForeignKey("songs.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(16), nullable=False)  # processing | ready | failed
+    idea = Column(String(200), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

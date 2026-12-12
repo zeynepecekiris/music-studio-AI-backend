@@ -16,7 +16,7 @@ class FalVideoService:
         else:
             # Set FAL_KEY for fal_client
             os.environ['FAL_KEY'] = self.api_key
-            print(f"✅ FAL_KEY configured: {self.api_key[:20]}...")
+            print("✅ FAL_KEY configured")
     
     def enhance_prompt_with_ai(self, user_prompt: str) -> str:
         """
@@ -190,6 +190,22 @@ class FalVideoService:
             print(f"❌ Fal AI Error: {str(e)}")
             raise Exception(f"Video generation failed: {str(e)}")
     
+    def text_to_video(self, prompt: str) -> str:
+        """One 5 s Kling video for a finished prompt; returns its URL. Takes a few minutes."""
+        if not self.api_key:
+            raise ValueError("FAL_KEY not configured")
+        result = fal_client.subscribe(
+            "fal-ai/kling-video/v2.5-turbo/pro/text-to-video",
+            arguments={
+                "prompt": prompt,
+                "duration": "5",
+                "aspect_ratio": "16:9",
+                "negative_prompt": "text, captions, watermark, logo, blur, distort, and low quality",
+                "cfg_scale": 0.5,
+            },
+        )
+        return result["video"]["url"]
+
     def _create_video_prompt(self, lyrics: str, story: str, style: str, mood: str) -> str:
         """
         Şarkı sözleri ve hikayeden video prompt'u oluştur

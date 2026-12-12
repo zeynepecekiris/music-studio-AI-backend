@@ -17,6 +17,7 @@ import httpx
 from config.settings import settings
 from db.base import SessionLocal
 from db.models import Song
+from services.media import media_bytes
 from services.storage_service import upload_file
 
 log = logging.getLogger(__name__)
@@ -39,16 +40,6 @@ def _kind(name: str) -> str:
 
 def start(song_id: str) -> None:
     threading.Thread(target=_run, args=(song_id,), daemon=True).start()
-
-
-def _audio_bytes(url: str) -> bytes:
-    if url.startswith("/"):  # local dev storage
-        with open(os.path.join(settings.UPLOAD_DIR, url.lstrip("/")), "rb") as f:
-            return f.read()
-    with httpx.Client(timeout=60, follow_redirects=True) as c:
-        r = c.get(url)
-        r.raise_for_status()
-        return r.content
 
 
 def _separate(audio: bytes) -> dict:
@@ -81,7 +72,7 @@ def _run(song_id: str) -> None:
         song = db.query(Song).filter(Song.id == song_id).first()
         if not song:
             return
-        stems = _separate(_audio_bytes(song.audio_url))
+        stems = _separate(media_bytes(song.audio_url))
         urls = {}
         for kind, (data, ext) in stems.items():
             ctype = "audio/mpeg" if ext == ".mp3" else "audio/wav"

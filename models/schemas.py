@@ -147,6 +147,8 @@ class MusicGenerationResponse(BaseModel):
     file_size: Optional[int] = None
     # Permanent URL in cloud storage (audio_url stays relative for older app versions)
     stored_audio_url: Optional[str] = None
+    # Word times from ElevenLabs, stored by save_generated_song; not sent to the app
+    words_timestamps: Optional[List[Dict[str, Any]]] = Field(default=None, exclude=True)
 
 class AudioProcessingStatus(BaseModel):
     task_id: str

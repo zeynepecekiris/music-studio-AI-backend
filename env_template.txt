@@ -47,6 +47,8 @@ REVENUECAT_SECRET_KEY=
 # Song credits (defaults in config/plans.py)
 # SONG_QUOTA_WEEKLY=7
 # SONG_QUOTA_MONTHLY=30
+# CANVAS_QUOTA_WEEKLY=2
+# CANVAS_QUOTA_MONTHLY=5
 # FREE_SONG_SECONDS=30
 
 # Apple DeviceCheck: one free song per device. Key from Apple Developer >
