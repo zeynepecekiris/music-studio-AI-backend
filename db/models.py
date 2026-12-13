@@ -119,6 +119,8 @@ class Message(Base):
     sender_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     content = Column(Text, nullable=True)
     song_id = Column(String, ForeignKey("songs.id"), nullable=True)
+    shared_type = Column(String(16), nullable=True)  # a feed item sent along: post | story | activity
+    shared_id = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     read_at = Column(DateTime, nullable=True)
 

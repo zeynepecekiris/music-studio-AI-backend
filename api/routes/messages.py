@@ -1,8 +1,11 @@
+import logging
 from datetime import datetime
-from typing import Optional, List
+from typing import Iterable, Optional, List
+
+from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, object_session
 from pydantic import BaseModel
 
 from db.session import get_db
@@ -10,6 +13,9 @@ from db.models import User, Conversation, Message, Song, Friendship, FriendshipS
 from services.auth_service import get_current_user
 from services.moderation import hidden_user_ids, is_blocked_between
 from services.push import notify_new_message
+from services import shared_items
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/conversations", tags=["messages"])
 
@@ -17,9 +23,13 @@ router = APIRouter(prefix="/conversations", tags=["messages"])
 class SendMessageRequest(BaseModel):
     content: Optional[str] = None
     song_id: Optional[str] = None
+    # A feed item instead: post | story | activity
+    shared_type: Optional[str] = None
+    shared_id: Optional[str] = None
 
 
-def _message_dict(msg: Message) -> dict:
+def _message_dict(msg: Message, hidden: Iterable[str] = ()) -> dict:
+    """hidden: people the reader must not see (a forwarded post of theirs shows as gone)."""
     d = {
         "id": msg.id,
         "conversation_id": msg.conversation_id,
@@ -36,6 +46,12 @@ def _message_dict(msg: Message) -> dict:
             "audio_url": msg.song.audio_url,
             "cover_art_url": msg.song.cover_art_url,
         }
+    if msg.shared_type:
+        item = shared_items.preview(object_session(msg), msg.shared_type, msg.shared_id, hidden)
+        d["shared"] = item
+        # Older apps only know text and songs
+        d["content"] = shared_items.fallback_text(item)
+        d["song"] = item.get("song")
     return d
 
 
@@ -44,6 +60,7 @@ def _conversation_dict(
     current_user_id: str,
     last_msg: Optional[Message],
     unread_count: int,
+    hidden: Iterable[str] = (),
 ) -> dict:
     other = conv.user_b if conv.user_a_id == current_user_id else conv.user_a
     last_at = conv.last_message_at or conv.created_at
@@ -57,7 +74,7 @@ def _conversation_dict(
             "display_name": other.display_name,
             "avatar_url": other.avatar_url,
         },
-        "last_message": _message_dict(last_msg) if last_msg else None,
+        "last_message": _message_dict(last_msg, hidden) if last_msg else None,
         "unread_count": unread_count,
     }
 
@@ -77,6 +94,8 @@ def create_message(
     sender_id: str,
     content: Optional[str],
     song_id: Optional[str],
+    shared_type: Optional[str] = None,
+    shared_id: Optional[str] = None,
 ) -> Message:
     """Persist a message and bump the conversation. Shared by REST and WebSocket."""
     msg = Message(
@@ -84,6 +103,8 @@ def create_message(
         sender_id=sender_id,
         content=content,
         song_id=song_id,
+        shared_type=shared_type,
+        shared_id=shared_id,
     )
     db.add(msg)
     db.flush()
@@ -157,7 +178,7 @@ def list_conversations(
     )
 
     return [
-        _conversation_dict(c, current_user.id, last_msgs.get(c.id), unread.get(c.id, 0))
+        _conversation_dict(c, current_user.id, last_msgs.get(c.id), unread.get(c.id, 0), hidden)
         for c in convs
     ]
 
@@ -225,8 +246,9 @@ def get_messages(
         .limit(per_page)
         .all()
     )
+    hidden = hidden_user_ids(db, current_user.id)
     return {
-        "items": [_message_dict(m) for m in reversed(msgs)],
+        "items": [_message_dict(m, hidden) for m in reversed(msgs)],
         "total": total,
         "page": page,
         "per_page": per_page,
@@ -261,7 +283,8 @@ def send_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if not req.content and not req.song_id:
+    sharing = bool(req.shared_type and req.shared_id)
+    if not req.content and not req.song_id and not sharing:
         raise HTTPException(status_code=400, detail="Message must have content or a song")
 
     conv = _member_or_403(db, conversation_id, current_user.id)
@@ -276,6 +299,21 @@ def send_message(
         if not song:
             raise HTTPException(status_code=404, detail="Song not found")
 
-    msg = create_message(db, conv, current_user.id, req.content, req.song_id)
+    if sharing:
+        if req.shared_type not in shared_items.TYPES:
+            raise HTTPException(status_code=400, detail="Unknown target")
+        # Only what the sender can see right now
+        if not shared_items.preview(db, req.shared_type, req.shared_id, hidden_user_ids(db, current_user.id))["available"]:
+            raise HTTPException(status_code=404, detail="Post not found")
+        msg = create_message(db, conv, current_user.id, None, None, req.shared_type, req.shared_id)
+    else:
+        msg = create_message(db, conv, current_user.id, req.content, req.song_id)
+
+    # Shows up at once if the other one has the chat open
+    from api.routes.ws import manager  # ws imports this module
+    try:
+        from_thread.run(manager.broadcast, conv.id, _message_dict(msg, hidden_user_ids(db, other_id)))
+    except Exception:
+        log.exception("message %s: live delivery failed", msg.id)
     notify_new_message(db, conv, msg, current_user)
-    return _message_dict(msg)
+    return _message_dict(msg, hidden_user_ids(db, current_user.id))

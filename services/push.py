@@ -62,6 +62,17 @@ TEXTS: Dict[str, Dict[str, tuple]] = {
         "zh": ("{name}", "给你发了一首歌 🎵"),
         "ar": ("{name}", "أرسل لك أغنية 🎵"),
     },
+    "shared_message": {
+        "tr": ("{name}", "Sana bir gönderi iletti ✈️"),
+        "en": ("{name}", "Sent you a post ✈️"),
+        "de": ("{name}", "Hat dir einen Beitrag geschickt ✈️"),
+        "es": ("{name}", "Te envió una publicación ✈️"),
+        "fr": ("{name}", "T'a envoyé une publication ✈️"),
+        "it": ("{name}", "Ti ha inviato un post ✈️"),
+        "ko": ("{name}", "게시물을 보냈어요 ✈️"),
+        "zh": ("{name}", "给你发了一条动态 ✈️"),
+        "ar": ("{name}", "أرسل لك منشورًا ✈️"),
+    },
     "feed_like": {
         "tr": ("{name}", "Paylaşımını beğendi ❤️"),
         "en": ("{name}", "Liked your post ❤️"),
@@ -137,6 +148,7 @@ SOUNDS = {
     "friend_accepted": "friend.wav",
     "message": "message.wav",
     "song_message": "message.wav",
+    "shared_message": "message.wav",
     "feed_like": "friend.wav",
     "comment": "message.wav",
     "song_like": "friend.wav",
@@ -195,7 +207,9 @@ def notify_new_message(db, conv, msg, sender) -> None:
     """
     receiver_id = conv.user_b_id if conv.user_a_id == sender.id else conv.user_a_id
     data = {"type": "message", "conversation_id": conv.id, "user_id": sender.id}
-    if msg.content:
+    if msg.shared_type:
+        notify(db, receiver_id, "shared_message", data, name=_display(sender))
+    elif msg.content:
         text = msg.content if len(msg.content) <= 140 else msg.content[:137] + "..."
         notify(db, receiver_id, "message", data, name=_display(sender), text=text)
     else:
