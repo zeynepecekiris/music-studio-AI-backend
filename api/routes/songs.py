@@ -117,6 +117,7 @@ async def generate_song(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     x_device_token: Optional[str] = Header(None),
+    x_client_features: Optional[str] = Header(None),
 ):
     """Generate a song via ElevenLabs, upload to storage, save to DB. Same credits as /api/music/generate."""
     from services import song_credits
@@ -127,7 +128,7 @@ async def generate_song(
         if request.duration < 15 or request.duration > 300:
             raise HTTPException(status_code=400, detail="Duration must be between 15 and 300 seconds")
 
-        reservation = await song_credits.reserve(db, current_user, request.duration, x_device_token)
+        reservation = await song_credits.reserve(db, current_user, request.duration, x_device_token, x_client_features)
         request.duration = reservation.duration
         music_response = await elevenlabs_service.generate_music(request)
         song = await save_generated_song(db, current_user, request, music_response, title, is_public)

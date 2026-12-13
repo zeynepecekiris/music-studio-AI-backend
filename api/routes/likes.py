@@ -9,6 +9,8 @@ from db.models import Song, SongLike, User
 from db.session import get_db
 from services.activity import log_activity, remove_like_activity
 from services.auth_service import get_current_user
+from services.moderation import is_blocked_between
+from services.push import notify_like, _display
 
 router = APIRouter(tags=["likes"])
 
@@ -40,6 +42,10 @@ def like_song(song_id: str, me: User = Depends(get_current_user), db: Session = 
         if song.user_id != me.id:  # liking your own song isn't news
             log_activity(db, me.id, "like_song", song_id=song_id)
         db.commit()
+        if song.user_id != me.id and not is_blocked_between(db, me.id, song.user_id):
+            notify_like(db, song.user_id, "song_like",
+                        {"type": "feed_like", "target_type": "song", "target_id": song_id, "user_id": me.id},
+                        name=_display(me), text=song.title or "")
     count, _ = like_info(db, [song_id], me)[song_id]
     return {"liked": True, "like_count": count}
 

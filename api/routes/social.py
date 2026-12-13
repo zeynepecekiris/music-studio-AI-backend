@@ -28,7 +28,7 @@ from db.models import Activity, Comment, FeedLike, MusicStory, Song, User, WallP
 from db.session import get_db
 from services.auth_service import get_current_user
 from services.moderation import hidden_user_ids, is_blocked_between
-from services.push import notify, _display
+from services.push import notify, notify_like, _display
 
 router = APIRouter(tags=["social"])
 
@@ -114,9 +114,9 @@ def like_item(target_type: str, target_id: str, me: User = Depends(get_current_u
         db.add(FeedLike(user_id=me.id, target_type=target_type, target_id=target_id))
         db.commit()
         if owner != me.id:
-            notify(db, owner, "feed_like",
-                   {"type": "feed_like", "target_type": target_type, "target_id": target_id, "user_id": me.id},
-                   name=_display(me))
+            notify_like(db, owner, "feed_like",
+                        {"type": "feed_like", "target_type": target_type, "target_id": target_id, "user_id": me.id},
+                        name=_display(me))
     return {"liked": True, "like_count": _like_count(db, target_type, target_id)}
 
 

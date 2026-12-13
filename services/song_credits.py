@@ -6,6 +6,10 @@ Who may make a song, and how long it may be. All checks happen here, on the serv
   when DeviceCheck is configured, once per device.
 - Otherwise: 402 with a code the app turns into the paywall.
 
+Only for apps that say they know about credits (X-Client-Features: song-credits,
+sent from 1.1.3 on). Older ones can't show "no credits left", so for them
+nothing is counted, as before this feature.
+
 reserve() writes the ledger row before ElevenLabs is called; release() removes
 it if the song fails, so a failed song never costs a credit.
 """
@@ -34,6 +38,10 @@ class Reservation:
     device_token: Optional[str] = None
 
 
+def client_counts(features: Optional[str]) -> bool:
+    return "song-credits" in [f.strip() for f in (features or "").split(",")]
+
+
 def _paywall(user: User, reason: str, **extra) -> HTTPException:
     log_event(user.id, "paywall_required", {"reason": reason, **extra})
     return HTTPException(status_code=402, detail={"code": "PAYWALL", "reason": reason, **extra})
@@ -57,10 +65,13 @@ def _free_song_used(db: Session, user: User) -> bool:
     ).first() is not None
 
 
-async def reserve(db: Session, user: User, requested_duration: int, device_token: Optional[str]) -> Reservation:
+async def reserve(db: Session, user: User, requested_duration: int, device_token: Optional[str],
+                  features: Optional[str] = None) -> Reservation:
     if not entitlements.enabled():
         # Not configured yet: behave like before this feature (no server checks)
         logger.warning("REVENUECAT_SECRET_KEY not set; song credits are not enforced")
+        return Reservation(kind="legacy", duration=requested_duration)
+    if not client_counts(features):
         return Reservation(kind="legacy", duration=requested_duration)
 
     try:
@@ -135,10 +146,10 @@ async def confirm(user: User, res: Reservation, song_id: str) -> None:
     entitlements.set_attributes_later(user.email, {"free_song_used_at": datetime.utcnow().isoformat() + "Z"})
 
 
-async def status(db: Session, user: User, device_token: Optional[str]) -> dict:
+async def status(db: Session, user: User, device_token: Optional[str], features: Optional[str] = None) -> dict:
     """What the Studio screen shows: credits left, or whether the free song is still there."""
     out = {
-        "enforced": entitlements.enabled(),
+        "enforced": entitlements.enabled() and client_counts(features),
         "is_pro": False,
         "plan": None,
         "quota": None,

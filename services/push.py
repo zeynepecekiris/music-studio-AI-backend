@@ -7,6 +7,7 @@ background thread so a slow push service never delays an API response.
 """
 import logging
 import threading
+import time
 from typing import Dict, List, Optional
 
 import httpx
@@ -17,6 +18,9 @@ from db.models import PushToken
 log = logging.getLogger(__name__)
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
+EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts"
+RECEIPT_WAIT = 60        # seconds until Apple's answer is usually there
+REPEAT_SECONDS = 3600    # like, unlike, like again: one push an hour is enough
 
 # {name} = the other person's name, {text} = message preview
 TEXTS: Dict[str, Dict[str, tuple]] = {
@@ -80,6 +84,50 @@ TEXTS: Dict[str, Dict[str, tuple]] = {
         "zh": ("{name} 评论了 💬", "{text}"),
         "ar": ("{name} علّق 💬", "{text}"),
     },
+    "song_like": {
+        "tr": ("{name}", "Şarkını beğendi ❤️ {text}"),
+        "en": ("{name}", "Liked your song ❤️ {text}"),
+        "de": ("{name}", "Gefällt dein Song ❤️ {text}"),
+        "es": ("{name}", "Le gustó tu canción ❤️ {text}"),
+        "fr": ("{name}", "A aimé ta chanson ❤️ {text}"),
+        "it": ("{name}", "Ha messo mi piace alla tua canzone ❤️ {text}"),
+        "ko": ("{name}", "회원님의 노래를 좋아해요 ❤️ {text}"),
+        "zh": ("{name}", "赞了你的歌曲 ❤️ {text}"),
+        "ar": ("{name}", "أعجب بأغنيتك ❤️ {text}"),
+    },
+    "wall_post": {
+        "tr": ("{name} duvarına yazdı ✍️", "{text}"),
+        "en": ("{name} posted on your wall ✍️", "{text}"),
+        "de": ("{name} hat auf deine Pinnwand geschrieben ✍️", "{text}"),
+        "es": ("{name} escribió en tu muro ✍️", "{text}"),
+        "fr": ("{name} a écrit sur ton mur ✍️", "{text}"),
+        "it": ("{name} ha scritto sulla tua bacheca ✍️", "{text}"),
+        "ko": ("{name}님이 담벼락에 글을 남겼어요 ✍️", "{text}"),
+        "zh": ("{name} 在你的主页留言了 ✍️", "{text}"),
+        "ar": ("{name} كتب على حائطك ✍️", "{text}"),
+    },
+    "mention": {
+        "tr": ("{name} senden bahsetti", "{text}"),
+        "en": ("{name} mentioned you", "{text}"),
+        "de": ("{name} hat dich erwähnt", "{text}"),
+        "es": ("{name} te mencionó", "{text}"),
+        "fr": ("{name} t'a mentionné", "{text}"),
+        "it": ("{name} ti ha menzionato", "{text}"),
+        "ko": ("{name}님이 회원님을 언급했어요", "{text}"),
+        "zh": ("{name} 提到了你", "{text}"),
+        "ar": ("{name} أشار إليك", "{text}"),
+    },
+    "quote": {
+        "tr": ("{name} seni alıntıladı 🔁", "{text}"),
+        "en": ("{name} quoted you 🔁", "{text}"),
+        "de": ("{name} hat dich zitiert 🔁", "{text}"),
+        "es": ("{name} te citó 🔁", "{text}"),
+        "fr": ("{name} t'a cité 🔁", "{text}"),
+        "it": ("{name} ti ha citato 🔁", "{text}"),
+        "ko": ("{name}님이 회원님을 인용했어요 🔁", "{text}"),
+        "zh": ("{name} 引用了你 🔁", "{text}"),
+        "ar": ("{name} اقتبس منك 🔁", "{text}"),
+    },
 }
 
 
@@ -91,6 +139,10 @@ SOUNDS = {
     "song_message": "message.wav",
     "feed_like": "friend.wav",
     "comment": "message.wav",
+    "song_like": "friend.wav",
+    "wall_post": "message.wav",
+    "mention": "message.wav",
+    "quote": "friend.wav",
 }
 
 
@@ -120,12 +172,28 @@ def notify(db, user_id: str, kind: str, data: Optional[dict] = None, **fmt) -> N
         log.exception("push: could not queue %s for %s", kind, user_id)
 
 
-def notify_new_message(db, conv, msg, sender) -> None:
-    """Message push, skipped when the receiver has this chat open right now."""
-    receiver_id = conv.user_b_id if conv.user_a_id == sender.id else conv.user_a_id
-    from api.routes.ws import manager  # ws imports the messages routes, so import late
-    if manager.is_viewing(conv.id, receiver_id):
+_recent: Dict[tuple, float] = {}
+
+
+def notify_like(db, user_id: str, kind: str, data: dict, **fmt) -> None:
+    """A like's push, but not again for the same like switched off and on."""
+    now = time.time()
+    for key in [k for k, at in list(_recent.items()) if now - at > REPEAT_SECONDS]:
+        _recent.pop(key, None)
+    key = (user_id, data.get("user_id"), data.get("target_type"), data.get("target_id"))
+    if key in _recent:
         return
+    _recent[key] = now
+    notify(db, user_id, kind, data, **fmt)
+
+
+def notify_new_message(db, conv, msg, sender) -> None:
+    """
+    Message push, always sent: the app itself hides it while that chat is on
+    screen. An open socket doesn't prove that someone is looking; a phone that
+    was locked or lost its connection can leave one behind for a while.
+    """
+    receiver_id = conv.user_b_id if conv.user_a_id == sender.id else conv.user_a_id
     data = {"type": "message", "conversation_id": conv.id, "user_id": sender.id}
     if msg.content:
         text = msg.content if len(msg.content) <= 140 else msg.content[:137] + "..."
@@ -134,20 +202,42 @@ def notify_new_message(db, conv, msg, sender) -> None:
         notify(db, receiver_id, "song_message", data, name=_display(sender))
 
 
+def _problem(answer: dict, token: str, dead: List[str]) -> None:
+    """Log why a push failed. InvalidCredentials = no valid Apple push key on expo.dev."""
+    err = (answer.get("details") or {}).get("error")
+    log.warning("push: not delivered, %s (%s) for %s…", err, answer.get("message"), token[:24])
+    if err == "DeviceNotRegistered":
+        dead.append(token)
+
+
+def _check_receipts(client, sent: Dict[str, str], dead: List[str]) -> None:
+    """Expo accepting a push doesn't mean Apple did; that answer comes later."""
+    time.sleep(RECEIPT_WAIT)
+    ids = list(sent)
+    res = client.post(EXPO_RECEIPTS_URL, json={"ids": ids}, headers={"Accept": "application/json"})
+    for rid, receipt in ((res.json() or {}).get("data") or {}).items():
+        if receipt.get("status") == "error":
+            _problem(receipt, sent.get(rid, ""), dead)
+
+
 def _send(messages: List[dict]) -> None:
-    dead = []
+    dead: List[str] = []
+    sent: Dict[str, str] = {}  # receipt id -> token
     try:
         with httpx.Client(timeout=10) as client:
             for i in range(0, len(messages), 100):  # Expo accepts up to 100 per call
                 chunk = messages[i:i + 100]
                 res = client.post(EXPO_PUSH_URL, json=chunk, headers={"Accept": "application/json"})
-                tickets = (res.json() or {}).get("data") or []
-                for msg, ticket in zip(chunk, tickets):
+                answer = res.json() or {}
+                if answer.get("errors"):  # the whole request was refused
+                    log.warning("push: refused: %s", answer["errors"])
+                for msg, ticket in zip(chunk, answer.get("data") or []):
                     if ticket.get("status") == "error":
-                        err = (ticket.get("details") or {}).get("error")
-                        log.warning("push: %s for %s…", err or ticket.get("message"), msg["to"][:24])
-                        if err == "DeviceNotRegistered":
-                            dead.append(msg["to"])
+                        _problem(ticket, msg["to"], dead)
+                    elif ticket.get("id"):
+                        sent[ticket["id"]] = msg["to"]
+            if sent:
+                _check_receipts(client, sent, dead)
     except Exception:
         log.exception("push: send failed")
     if dead:

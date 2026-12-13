@@ -7,16 +7,8 @@ Run from the repo root:  python -m pytest tests
 import asyncio
 import os
 import subprocess
-import sys
-import tempfile
 import time
 from datetime import datetime, timedelta
-
-TMP = tempfile.mkdtemp()
-os.environ.update(DATABASE_URL=f"sqlite:///{TMP}/test.db", UPLOAD_DIR=f"{TMP}/uploads", FAL_KEY="test",
-                  REVENUECAT_SECRET_KEY="test", S3_BUCKET_NAME="", OPENAI_API_KEY="test", ELEVENLABS_API_KEY="test",
-                  DEVICECHECK_KEY_ID="")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,6 +23,8 @@ from services.fal_video_service import fal_video_service
 from services.media import ffmpeg_path
 
 client = TestClient(app)
+TMP = os.path.dirname(os.environ["UPLOAD_DIR"])  # set in conftest.py
+NEW_APP = {"X-Client-Features": "song-credits"}  # apps from 1.1.3 on; see song_credits.client_counts
 LYRICS = "[Verse 1]\nIşık söner gece biter\nYollar uzun kalbim yorgun\n\n[Chorus]\nGel yanıma"
 WORDS = [{"word": w, "start_ms": 1000 + i * 400, "end_ms": 1300 + i * 400}
          for i, w in enumerate("[Verse 1] Işık söner gece biter Yollar uzun kalbim yorgun [Chorus] Gel yanıma".split())]
@@ -149,12 +143,12 @@ def test_free_song_then_paywall(user, mp3, monkeypatch, path):
     be_pro(monkeypatch, pro=False)
     monkeypatch.setattr(entitlements, "set_attributes_later", lambda *a: None)
     fake_compose(monkeypatch, mp3)
-    r = client.post(path, json=BODY)
+    r = client.post(path, json=BODY, headers=NEW_APP)
     assert r.status_code == 200, r.text
     assert r.json()["duration"] == 30 and "words_timestamps" not in r.json()
     d = wait(f"/songs/{r.json()['id']}/sync")
     assert len(d["lines"]) == 3
-    r = client.post(path, json=BODY)
+    r = client.post(path, json=BODY, headers=NEW_APP)
     assert r.status_code == 402 and r.json()["detail"]["reason"] == "free_used"
 
 
@@ -165,7 +159,7 @@ def test_failed_song_gives_the_credit_back(user, monkeypatch, path):
     async def boom(**kw):
         raise RuntimeError("down")
     monkeypatch.setattr(elevenlabs_service.client.music, "compose_detailed", boom, raising=False)
-    assert client.post(path, json=BODY).status_code == 500
+    assert client.post(path, json=BODY, headers=NEW_APP).status_code == 500
     db = SessionLocal()
     assert db.query(SongGeneration).filter(SongGeneration.user_id == user.id).count() == 0
     db.close()
@@ -177,9 +171,34 @@ def test_pro_song_quota(user, mp3, monkeypatch):
     db = SessionLocal()
     db.add_all(SongGeneration(user_id=user.id, kind="pro", plan="weekly", duration=30) for _ in range(6))
     db.commit(); db.close()
-    assert client.post("/api/music/generate", json=BODY).json()["duration"] == 45
-    r = client.post("/api/music/generate", json=BODY)
+    assert client.post("/api/music/generate", json=BODY, headers=NEW_APP).json()["duration"] == 45
+    r = client.post("/api/music/generate", json=BODY, headers=NEW_APP)
     assert r.status_code == 402 and r.json()["detail"]["reason"] == "quota"
+
+
+@pytest.mark.parametrize("path", ["/api/music/generate", "/songs/generate"])
+def test_old_app_is_not_counted(user, mp3, monkeypatch, path):
+    """1.1.2 can't handle "no credits left": without the header nothing changes for it."""
+    be_pro(monkeypatch, pro=False)
+    fake_compose(monkeypatch, mp3)
+    for _ in range(2):
+        r = client.post(path, json=BODY)
+        assert r.status_code == 200 and r.json()["duration"] == 45
+    db = SessionLocal()
+    assert db.query(SongGeneration).filter(SongGeneration.user_id == user.id).count() == 0
+    db.close()
+    q = client.get("/api/music/quota").json()
+    assert q["enforced"] is False and q["free_song_available"] is False
+
+
+def test_quota_shows_the_free_song(user, mp3, monkeypatch):
+    be_pro(monkeypatch, pro=False)
+    monkeypatch.setattr(entitlements, "set_attributes_later", lambda *a: None)
+    fake_compose(monkeypatch, mp3)
+    q = client.get("/api/music/quota", headers=NEW_APP).json()
+    assert q["enforced"] and q["free_song_available"] and q["free_song_seconds"] == 30
+    assert client.post("/api/music/generate", json=BODY, headers=NEW_APP).status_code == 200
+    assert client.get("/api/music/quota", headers=NEW_APP).json()["free_song_available"] is False
 
 
 @pytest.fixture

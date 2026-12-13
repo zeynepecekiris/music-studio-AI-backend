@@ -27,6 +27,7 @@ async def generate_music(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     x_device_token: Optional[str] = Header(None),
+    x_client_features: Optional[str] = Header(None),
 ):
     """
     Generate music with vocals based on lyrics and preferences.
@@ -44,7 +45,7 @@ async def generate_music(
             detail="Duration must be between 15 and 300 seconds"
         )
 
-    reservation = await song_credits.reserve(db, current_user, request.duration, x_device_token)
+    reservation = await song_credits.reserve(db, current_user, request.duration, x_device_token, x_client_features)
     # The free song is always FREE_SONG_SECONDS long, whatever the app asked for
     request.duration = reservation.duration
 
@@ -87,9 +88,10 @@ async def get_song_quota(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     x_device_token: Optional[str] = Header(None),
+    x_client_features: Optional[str] = Header(None),
 ):
     """Songs left this billing period (Pro) or whether the free song is still available."""
-    return await song_credits.status(db, current_user, x_device_token)
+    return await song_credits.status(db, current_user, x_device_token, x_client_features)
 
 
 @router.get("/download/{audio_id}")

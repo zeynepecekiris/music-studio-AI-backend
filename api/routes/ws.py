@@ -33,9 +33,6 @@ class ConnectionManager:
         conns = self._connections.get(conversation_id, [])
         self._connections[conversation_id] = [(uid, w) for uid, w in conns if w is not ws]
 
-    def is_viewing(self, conversation_id: str, user_id: str) -> bool:
-        return any(uid == user_id for uid, _ in self._connections.get(conversation_id, []))
-
     async def broadcast(self, conversation_id: str, data: dict):
         payload = json.dumps(data)
         dead = []

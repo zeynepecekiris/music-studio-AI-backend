@@ -20,6 +20,7 @@ from db.models import Friendship, FriendshipStatus, PostMention, Song, User, Wal
 from db.session import get_db
 from services.auth_service import get_current_user, get_optional_user
 from services.moderation import hidden_user_ids
+from services.push import notify, _display
 
 router = APIRouter(tags=["wall"])
 
@@ -171,6 +172,25 @@ def get_wall(
     }
 
 
+def _notify_post(db: Session, post: WallPost, me: User) -> None:
+    """Tell the wall's owner, the people mentioned and whoever was quoted; each of them once."""
+    quoted = post.quote_song.user_id if post.quote_song else post.quote_post.author_id if post.quote_post else None
+    receivers = {}
+    for user_id, kind in [(post.wall_owner_id, "wall_post"),
+                          *[(m.mentioned_user_id, "mention") for m in post.mentions],
+                          (quoted, "quote")]:
+        if user_id and user_id != me.id:
+            receivers.setdefault(user_id, kind)
+    blocked = hidden_user_ids(db, me.id) if receivers else set()
+    text = post.content or (f"🎵 {post.song.title}" if post.song and post.song.title else "🎵")
+    text = text if len(text) <= 120 else text[:117] + "..."
+    for user_id, kind in receivers.items():
+        if user_id not in blocked:
+            # type "comment": every app version opens the post for it
+            notify(db, user_id, kind, {"type": "comment", "target_type": "post", "target_id": post.id, "user_id": me.id},
+                   name=_display(me), text=text)
+
+
 @router.post("/users/{user_id}/wall", status_code=201)
 def create_post(
     user_id: str,
@@ -228,6 +248,7 @@ def create_post(
     db.commit()
 
     post = _load_posts_query(db).filter(WallPost.id == post.id).first()
+    _notify_post(db, post, current_user)
     return _post_dict(post, current_user)
 
 
