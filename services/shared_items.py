@@ -59,6 +59,6 @@ def preview(db: Session, type_: str, id_: str, hidden: Iterable[str] = ()) -> di
 def fallback_text(item: dict) -> str:
     """For app versions that don't know shared items: better than an empty bubble."""
     if not item["available"]:
-        return "📌"
+        return "-"
     name = item["author"]["display_name"] or item["author"]["username"]
-    return f"📌 {name}: {item['text']}" if item.get("text") else f"📌 {name}"
+    return f"{name}: {item['text']}" if item.get("text") else name

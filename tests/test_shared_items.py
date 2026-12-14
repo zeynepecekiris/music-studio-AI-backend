@@ -31,7 +31,7 @@ def test_post(people, sent):
     m = last(cid)
     assert m["shared"]["available"] and m["shared"]["text"] == "selam dünya" and m["shared"]["author"]["id"] == b
     # what an app without this feature shows
-    assert m["content"] == "📌 B: selam dünya" and m["song"]["id"] == song
+    assert m["content"] == "B: selam dünya" and m["song"]["id"] == song
     assert client.get("/conversations").json()[0]["last_message"]["shared"]["id"] == f"p{a}"
 
     db = SessionLocal(); db.query(WallPost).filter(WallPost.id == f"p{a}").update({"deleted_at": datetime.utcnow()}); db.commit(); db.close()

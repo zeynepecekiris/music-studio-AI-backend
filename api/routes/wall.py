@@ -183,7 +183,7 @@ def _notify_post(db: Session, post: WallPost, me: User) -> None:
         if user_id and user_id != me.id:
             receivers.setdefault(user_id, kind)
     blocked = hidden_user_ids(db, me.id) if receivers else set()
-    text = post.content or (f"🎵 {post.song.title}" if post.song and post.song.title else "🎵")
+    text = post.content or (post.song.title if post.song and post.song.title else "Music Studio AI")
     text = text if len(text) <= 120 else text[:117] + "..."
     for user_id, kind in receivers.items():
         if user_id not in blocked:

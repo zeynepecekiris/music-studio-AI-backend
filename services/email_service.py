@@ -18,10 +18,10 @@ def send_new_user_notification(username: str, email: str):
     payload = {
         "from": from_email,
         "to": [admin_email],
-        "subject": f"🎵 Yeni kullanıcı kayıt oldu: @{username}",
+        "subject": f"Yeni kullanıcı kayıt oldu: @{username}",
         "html": f"""
         <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 32px; background: #f9f9f9; border-radius: 12px;">
-            <h2 style="color: #8B5CF6; margin-bottom: 4px;">🎵 MusicStudioAI</h2>
+            <h2 style="color: #8B5CF6; margin-bottom: 4px;">MusicStudioAI</h2>
             <p style="color: #666; margin-top: 0;">Yeni kullanıcı bildirimi</p>
             <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
             <table style="width: 100%; border-collapse: collapse;">

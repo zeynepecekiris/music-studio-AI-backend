@@ -54,7 +54,7 @@ def notify_admin_of_report(report_id: str, reporter: str, target_type: str, targ
     when = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
     html = f"""
     <div style="font-family:sans-serif;max-width:520px;padding:24px">
-      <h2 style="margin:0 0 8px">⚠️ Yeni şikayet</h2>
+      <h2 style="margin:0 0 8px">Yeni şikayet</h2>
       <p style="color:#666;margin:0 0 16px">{when}</p>
       <p><b>Tür:</b> {target_type} &nbsp; <b>Sebep:</b> {reason}</p>
       <p><b>İçerik id:</b> {target_id}</p>
@@ -67,7 +67,7 @@ def notify_admin_of_report(report_id: str, reporter: str, target_type: str, targ
         try:
             requests.post(
                 "https://api.resend.com/emails",
-                json={"from": sender, "to": [admin], "subject": f"⚠️ Şikayet: {target_type} ({reason})", "html": html},
+                json={"from": sender, "to": [admin], "subject": f"Şikayet: {target_type} ({reason})", "html": html},
                 headers={"Authorization": f"Bearer {key}"},
                 timeout=10,
             ).raise_for_status()

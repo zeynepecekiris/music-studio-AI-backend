@@ -1,3 +1,4 @@
+import logging
 import os
 import uuid
 import aiofiles
@@ -16,6 +17,9 @@ from models.schemas import (
     Instrument
 )
 from elevenlabs.client import AsyncElevenLabs
+
+
+logger = logging.getLogger(__name__)
 
 
 class PromptSafetyError(Exception):
@@ -239,6 +243,22 @@ class ElevenLabsService:
         return prompt, language
     
     async def _generate_complete_song(self, prompt: str, lyrics: str, duration_ms: int, language_name: str) -> tuple[bytes, Optional[List[Dict[str, Any]]]]:
+        """One song. ElevenLabs refuses prompts that resemble an existing song and suggests another
+        description; that one is tried once, with the user's own lyrics. Harmful prompts come back
+        without a suggestion and are not retried."""
+        try:
+            return await self._compose(prompt, lyrics, duration_ms, language_name)
+        except PromptSafetyError as e:
+            logger.warning("ElevenLabs refused the prompt (suggestion: %s): %s", bool(e.suggestion), e)
+            if not e.suggestion:
+                raise
+            try:
+                return await self._compose(e.suggestion, lyrics, duration_ms, language_name)
+            except PromptSafetyError as again:
+                logger.warning("ElevenLabs refused the suggested prompt too, so it is the lyrics: %s", again)
+                raise
+
+    async def _compose(self, prompt: str, lyrics: str, duration_ms: int, language_name: str) -> tuple[bytes, Optional[List[Dict[str, Any]]]]:
         """Generate complete song using ElevenLabs Music API (compose_detailed). Returns (mp3, word times)."""
         try:
             lyrics_clean = (lyrics or "").strip()

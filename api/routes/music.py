@@ -64,10 +64,9 @@ async def generate_music(
         )
     except Exception as e:
         song_credits.release(db, reservation)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error generating music: {str(e)}"
-        )
+        # The app only shows "server error", so the reason has to be in the logs
+        logger.error("Song generation failed (user %s, %s s): %s", current_user.id, request.duration, str(e)[:1500])
+        raise HTTPException(status_code=500, detail="Error generating music")
 
     await song_credits.confirm(current_user, reservation, music_response.id)
 
