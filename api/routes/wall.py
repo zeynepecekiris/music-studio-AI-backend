@@ -70,6 +70,7 @@ def _song_mini(s) -> Optional[dict]:
         "canvas_poster_url": s.canvas_poster_url,
         "genre": s.genre,
         "duration": s.duration,
+        "lyrics": s.lyrics,  # the feed's "Lyrics" button
     }
 
 

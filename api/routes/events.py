@@ -21,6 +21,11 @@ APP_EVENTS = {
     "paywall_closed",       # props: trigger, result (purchased | declined | restored)
     "purchase_completed",   # props: trigger, product_id
     "free_song_offered",    # the Studio showed "your free 30-second song"
+    "free_gift_shown",      # the gift screen on the way into the app
+    "free_gift_started",
+    "free_gift_skipped",
+    "free_ad_tapped",       # the ad among the home cards; props: action (make | invite)
+    "friend_invited",       # props: from
 }
 
 
